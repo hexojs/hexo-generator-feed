@@ -70,6 +70,13 @@ describe('Feed generator', () => {
         // what hexo renders for an asset in a site published under /blog/
         content: '<p><img src="/blog/images/photo.png"></p>',
         date: 1e8 - 11
+      },
+      {
+        source: 'query-urls',
+        slug: 'query-urls',
+        title: 'Query urls',
+        content: '<p><a href="/jump?url=https://other.example/a">jump</a></p>',
+        date: 1e8 - 12
       }
     ]);
     locals = hexo.locals.toObject();
@@ -275,6 +282,17 @@ describe('Feed generator', () => {
 
       hexo.config.url = urlConfig.url;
       hexo.config.root = urlConfig.root;
+    });
+  }
+
+  for (const type of ['atom', 'rss2']) {
+    it(`Keeps the query string of a rewritten url - ${type}`, async () => {
+      hexo.config.url = urlConfig.url;
+      hexo.config.root = urlConfig.root;
+
+      const content = await feedContent(type, 'Query urls');
+
+      content.should.include('href="http://localhost/jump?url=https://other.example/a"');
     });
   }
 
