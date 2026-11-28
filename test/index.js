@@ -52,6 +52,49 @@ describe('Feed generator', () => {
         title: 'No Delimiter Test',
         content: 'This content has no delimiter and should be truncated at content_limit.',
         date: 1e8
+      },
+      {
+        source: 'relative-urls',
+        slug: 'relative-urls',
+        title: 'Relative urls',
+        content: '<p><a href="/other-post/">root</a> <img src="image.png">'
+          + ' <a href="#anchor">anchor</a> <a href="https://example.com/">external</a>'
+          + ' <a href="//cdn.example.com/lib.js">protocol relative</a>'
+          + ' <a href="mailto:someone@example.com">mail</a></p>',
+        date: 1e8 - 10
+      },
+      {
+        source: 'subfolder-urls',
+        slug: 'subfolder-urls',
+        title: 'Subfolder urls',
+        // what hexo renders for an asset in a site published under /blog/
+        content: '<p><img src="/blog/images/photo.png"></p>',
+        date: 1e8 - 11
+      },
+      {
+        source: 'query-urls',
+        slug: 'query-urls',
+        title: 'Query urls',
+        content: '<p><a href="/jump?url=https://other.example/a">jump</a></p>',
+        date: 1e8 - 12
+      },
+      {
+        source: 'escaped-urls',
+        slug: 'escaped-urls',
+        title: 'Escaped urls',
+        content: '<pre><code>&lt;img src="image.png"&gt;</code></pre>'
+          + '<!-- <img src="comment.png"> -->'
+          + '<p>Write href="page.html" in the link.</p>'
+          + '<img src="real.png">',
+        date: 1e8 - 13
+      },
+      {
+        source: 'cut-url',
+        slug: 'cut-url',
+        title: 'Cut url',
+        // content_limit (140 by default) cuts the summary inside the href
+        content: `${'x'.repeat(130)}<a href="relative/page/">link</a>`,
+        date: 1e8 - 14
       }
     ]);
     locals = hexo.locals.toObject();
@@ -182,6 +225,123 @@ describe('Feed generator', () => {
 
     rss.items[1].description.includes('<h6>TestHTML</h6>').should.eql(true);
   });
+
+  it('Makes urls in the content absolute', async () => {
+    hexo.config.url = urlConfig.url;
+    hexo.config.root = urlConfig.root;
+    hexo.config.feed = {
+      type: 'atom',
+      path: 'atom.xml',
+      content: true
+    };
+    const feedCfg = hexo.config.feed;
+    const result = generator(locals, feedCfg.type, feedCfg.path);
+    const atom = await p(result.data);
+    const post = atom.items.find(item => item.title === 'Relative urls');
+
+    // rewritten against the post permalink
+    post.content.should.include('href="http://localhost/other-post/"');
+    post.content.should.include(`src="${post.id}image.png"`);
+    post.content.should.include(`href="${post.id}#anchor"`);
+
+    // left alone
+    post.content.should.include('href="https://example.com/"');
+    post.content.should.include('href="//cdn.example.com/lib.js"');
+    post.content.should.include('href="mailto:someone@example.com"');
+  });
+
+  it('Makes urls in the content absolute (subfolder)', async () => {
+    hexo.config.url = urlConfigSubfolder.url;
+    hexo.config.root = urlConfigSubfolder.root;
+    hexo.config.feed = {
+      type: 'atom',
+      path: 'atom.xml',
+      content: true
+    };
+    const feedCfg = hexo.config.feed;
+    const result = generator(locals, feedCfg.type, feedCfg.path);
+    const atom = await p(result.data);
+    const post = atom.items.find(item => item.title === 'Relative urls');
+
+    // a site-relative link is resolved against the domain, as a browser would
+    post.content.should.include('href="http://localhost/other-post/"');
+    // a document-relative one keeps the subdirectory of the post
+    post.content.should.include(`src="${post.id}image.png"`);
+    // and nothing document-relative is left behind
+    post.content.should.not.include('src="image.png"');
+    post.content.should.include('href="//cdn.example.com/lib.js"');
+
+    hexo.config.url = urlConfig.url;
+    hexo.config.root = urlConfig.root;
+  });
+
+  const feedItem = async (type, title, content = true) => {
+    hexo.config.feed = {
+      type,
+      path: `${type}.xml`,
+      content
+    };
+    const result = generator(locals, type, `${type}.xml`);
+    const feed = await p(result.data);
+    return feed.items.find(item => item.title === title);
+  };
+
+  const feedContent = async (type, title) => (await feedItem(type, title)).content;
+
+  for (const type of ['atom', 'rss2']) {
+    it(`Does not repeat the root of a site-relative url (subfolder) - ${type}`, async () => {
+      hexo.config.url = urlConfigSubfolder.url;
+      hexo.config.root = urlConfigSubfolder.root;
+
+      const content = await feedContent(type, 'Subfolder urls');
+
+      content.should.include('src="http://localhost/blog/images/photo.png"');
+      content.should.not.include('/blog/blog/');
+
+      hexo.config.url = urlConfig.url;
+      hexo.config.root = urlConfig.root;
+    });
+  }
+
+  for (const type of ['atom', 'rss2']) {
+    it(`Keeps the query string of a rewritten url - ${type}`, async () => {
+      hexo.config.url = urlConfig.url;
+      hexo.config.root = urlConfig.root;
+
+      const content = await feedContent(type, 'Query urls');
+
+      content.should.include('href="http://localhost/jump?url=https://other.example/a"');
+    });
+  }
+
+  for (const type of ['atom', 'rss2']) {
+    it(`Only rewrites urls in actual attributes - ${type}`, async () => {
+      hexo.config.url = urlConfig.url;
+      hexo.config.root = urlConfig.root;
+
+      const { content, id, link } = await feedItem(type, 'Escaped urls');
+      // the post permalink is the atom id and the rss link
+      const permalink = id || link;
+
+      // text that only looks like an attribute is left as written
+      content.should.include('<pre><code>&lt;img src="image.png"&gt;</code></pre>');
+      content.should.include('<!-- <img src="comment.png"> -->');
+      content.should.include('Write href="page.html" in the link.');
+      // while the real image is still rewritten
+      content.should.include(`<img src="${permalink}real.png">`);
+    });
+  }
+
+  for (const type of ['atom', 'rss2']) {
+    it(`Leaves a url cut by content_limit alone - ${type}`, async () => {
+      hexo.config.url = urlConfig.url;
+      hexo.config.root = urlConfig.root;
+
+      const { description } = await feedItem(type, 'Cut url', false);
+
+      description.should.eql(`${'x'.repeat(130)}<a href="r`);
+    });
+  }
 
   it('Relative URL handling', async () => {
     hexo.config.feed = {
