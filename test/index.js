@@ -77,6 +77,24 @@ describe('Feed generator', () => {
         title: 'Query urls',
         content: '<p><a href="/jump?url=https://other.example/a">jump</a></p>',
         date: 1e8 - 12
+      },
+      {
+        source: 'escaped-urls',
+        slug: 'escaped-urls',
+        title: 'Escaped urls',
+        content: '<pre><code>&lt;img src="image.png"&gt;</code></pre>'
+          + '<!-- <img src="comment.png"> -->'
+          + '<p>Write href="page.html" in the link.</p>'
+          + '<img src="real.png">',
+        date: 1e8 - 13
+      },
+      {
+        source: 'cut-url',
+        slug: 'cut-url',
+        title: 'Cut url',
+        // content_limit (140 by default) cuts the summary inside the href
+        content: `${'x'.repeat(130)}<a href="relative/page/">link</a>`,
+        date: 1e8 - 14
       }
     ]);
     locals = hexo.locals.toObject();
@@ -293,6 +311,35 @@ describe('Feed generator', () => {
       const content = await feedContent(type, 'Query urls');
 
       content.should.include('href="http://localhost/jump?url=https://other.example/a"');
+    });
+  }
+
+  for (const type of ['atom', 'rss2']) {
+    it(`Only rewrites urls in actual attributes - ${type}`, async () => {
+      hexo.config.url = urlConfig.url;
+      hexo.config.root = urlConfig.root;
+
+      const { content, id, link } = await feedItem(type, 'Escaped urls');
+      // the post permalink is the atom id and the rss link
+      const permalink = id || link;
+
+      // text that only looks like an attribute is left as written
+      content.should.include('<pre><code>&lt;img src="image.png"&gt;</code></pre>');
+      content.should.include('<!-- <img src="comment.png"> -->');
+      content.should.include('Write href="page.html" in the link.');
+      // while the real image is still rewritten
+      content.should.include(`<img src="${permalink}real.png">`);
+    });
+  }
+
+  for (const type of ['atom', 'rss2']) {
+    it(`Leaves a url cut by content_limit alone - ${type}`, async () => {
+      hexo.config.url = urlConfig.url;
+      hexo.config.root = urlConfig.root;
+
+      const { description } = await feedItem(type, 'Cut url', false);
+
+      description.should.eql(`${'x'.repeat(130)}<a href="r`);
     });
   }
 
